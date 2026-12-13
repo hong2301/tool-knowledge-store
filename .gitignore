@@ -1,0 +1,7 @@
+target/
+kb-home/
+.pi/
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
