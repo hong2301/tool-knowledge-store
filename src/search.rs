@@ -88,7 +88,8 @@ pub fn query(
                      FROM chunk_vec v JOIN chunk c ON c.row_id=v.rowid \
                      JOIN document d ON d.id=c.doc_id AND d.status='active' \
                      WHERE v.embedding MATCH ?1 AND c.coll_id=?2 AND c.status='active' AND c.level='child' \
-                     ORDER BY v.distance LIMIT ?3",
+                     AND k = ?3 \
+                     ORDER BY v.distance",
                 )?;
                 let rows = st.query_map(params![js, coll, top_k as i64], |r| r.get::<_, String>(0))?;
                 let ids: Vec<String> = rows.collect::<rusqlite::Result<_>>()?;

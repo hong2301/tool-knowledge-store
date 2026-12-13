@@ -94,11 +94,14 @@ foo 项目在 comet 的 D:/work/foo，是一个给内部用的资料整理工具
 
 ## 脚本用法
 
+**参数提醒**：`query` 的查询词直接写在命令末尾（位置参数），也兼容 `--query "..."`；
+`add` 的正文用 `--text "..."`，也兼容写在末尾的位置参数。两种写法都不会再报参数错误。
+
 ```bash
 # 列出 collection
 python extensions/kb-skill/kb_query.py --api-base http://kb.internal:7878 collections
 
-# 检索
+# 检索（位置参数；也可写 --query "住宿上限"）
 python extensions/kb-skill/kb_query.py --api-base http://kb.internal:7878 \
   query --collection handbook "住宿上限"
 

@@ -26,6 +26,9 @@ python extensions/kb-skill/kb_query.py --api-base http://127.0.0.1:7878 \
   query --collection handbook "住宿上限"
 ```
 
+参数提醒：`query` 的查询词写命令末尾即可，也支持 `--query "..."`；
+`add` 正文用 `--text "..."`，也支持位置参数。第一次查错参数不会再发生。
+
 输出即 API 原始 JSON，包含 `results[].citation`（标题、来源、页码、offset），agent 据此带出处回答。
 `degraded` 非空表示检索降级（如向量不可用），应如实告知用户。
 

@@ -147,7 +147,9 @@ impl Default for Embedding {
         Self {
             provider: "ark".into(),
             base_url: "https://ark.cn-beijing.volces.com/api/v3".into(),
-            model: "embedding/multimodal".into(),
+            // 火山必须填推理接入点 ep-xxx（Doubao-embedding-vision，2048 维）；
+            // 直接填模型名会报 InvalidEndpointOrModel.NotFound。
+            model: "ep-20261128210118-57jl6".into(),
             dim: 2048,
             api_key_env: "ARK_API_KEY".into(),
         }
@@ -380,7 +382,7 @@ parsing:
 embedding:
   provider: ark
   base_url: https://ark.cn-beijing.volces.com/api/v3
-  model: embedding/multimodal
+  model: ep-20261128210118-57jl6
   dim: 2048
   api_key_env: ARK_API_KEY
 rerank:

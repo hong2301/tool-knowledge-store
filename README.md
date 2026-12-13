@@ -102,7 +102,7 @@ kb coll-create hr --kind org --profile org \
 `parsing.strategy`：`auto`（默认，有 markitdown 用 markitdown，否则内置）、`markitdown`、`docling`、`builtin`。
 没装 Python 时内置解析器仍覆盖 txt/md/pdf/docx/xlsx；OCR 走 sidecar（markitdown 视觉插件或 docling）。
 
-`embedding` 默认火山方舟 `embedding/multimodal`（2048 维），API key 从 `ARK_API_KEY` 读取；
+`embedding` 默认火山方舟 embedding 接入点 `ep-20261128210118-57jl6`（Doubao-embedding-vision，2048 维，端点仍是 `/embeddings/multimodal`）；API key 从 `ARK_API_KEY` 读取；
 未设置时**自动降级为 BM25**，不让检索整体失败。`rerank` 默认关闭，开启需填 `rerank.url/model`。
 
 ## 架构

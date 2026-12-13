@@ -52,15 +52,23 @@ def main() -> int:
     h = sub.add_parser("history", help="按知识键查看版本链")
     h.add_argument("--collection", required=True, help="collection 名")
     h.add_argument("--key", required=True, help="知识键，如 project:foo")
-    q = sub.add_parser("query", help="混合检索")
+    q = sub.add_parser("query", help="混合检索（查询词可用位置参数或 --query）")
     q.add_argument("--collection", required=True, help="collection 名")
-    q.add_argument("text", nargs="+", help="查询内容")
+    q.add_argument("text", nargs="*", help="查询内容（位置参数，推荐）")
+    q.add_argument("--query", dest="query_opt", help="查询内容（等价写法，兼容 agent 猜测）")
     a = sub.add_parser("add", help="有意写入一条记录（仅在用户明确要求登记时使用）")
     a.add_argument("--collection", required=True, help="collection 名")
     a.add_argument("--title", help="条目标题")
-    a.add_argument("--text", required=True, help="记录内容")
+    a.add_argument("--text", help="记录内容（推荐；也支持位置参数）")
+    a.add_argument("text_pos", nargs="*", help="记录内容（位置参数）")
     a.add_argument("--key", help="知识键：同 key 再写自动 supersede 旧版")
     args = p.parse_args()
+
+    def require_text(value, positional, subcmd):
+        text = value or " ".join(positional).strip()
+        if not text:
+            raise SystemExit(f"{subcmd} 需要内容：用 --text '...' 或直接把文字放在命令最后")
+        return text
 
     if not args.api_base:
         print(NO_API, file=sys.stderr)
@@ -75,11 +83,13 @@ def main() -> int:
                    f"/v1/history?collection={urllib.parse.quote(args.collection)}&key={urllib.parse.quote(args.key)}")
     elif args.cmd == "query":
         out = call(args.api_base, args.token, "POST", "/v1/query",
-                   {"collection": args.collection, "query": " ".join(args.text)})
+                   {"collection": args.collection,
+                    "query": require_text(args.query_opt, args.text, "query")})
     else:
         out = call(args.api_base, args.token, "POST", "/v1/add",
                    {"collection": args.collection, "title": args.title,
-                    "text": args.text, "key": args.key})
+                    "text": require_text(args.text, args.text_pos, "add"),
+                    "key": args.key})
 
     print(json.dumps(out, ensure_ascii=False, indent=2))
     return 0
