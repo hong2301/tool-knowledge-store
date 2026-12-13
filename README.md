@@ -23,11 +23,12 @@ kb init
 # 建库：三种场景用同一个引擎，靠 kind/profile 区分
 kb coll-create handbook --kind org --profile org
 
-# 写文本
-kb add --coll handbook '报销标准：住宿每晚上限 500 元。' --title '差旅制度'
+# 写文本；--key 是知识键，同一 key 再写会自动把旧版标为 superseded
+kb add --coll handbook --key facts:travel --title '差旅制度' '住宿每晚上限 500 元。'
+kb history facts:travel --coll handbook                 # 看版本链
 
 # 摄取文件（Markdown / PDF / Word / Excel / 纯文本；OCR 需 sidecar）
-kb ingest ./handbook.pdf --coll handbook --title '员工手册'
+kb ingest ./handbook.pdf --coll handbook --title '员工手册' --key doc:handbook
 
 # 混合检索：BM25 ∪ 向量 → RRF → 可选 rerank → 父子展开 → citation
 kb query '住宿上限' --coll handbook
@@ -61,7 +62,8 @@ curl -X POST http://127.0.0.1:7878/v1/query \
 | 路由 | 说明 |
 |---|---|
 | `GET /v1/collections` / `POST /v1/collections` | 列出 / 新建 collection |
-| `POST /v1/add`、`POST /v1/ingest` | 写文本 / 摄取服务端本地文件 |
+| `POST /v1/add`、`POST /v1/ingest` | 写文本 / 摄取文件；body 可选 `key` 绑定知识键 |
+| `GET /v1/history?collection=...&key=...` | 看某条知识的所有版本 |
 | `POST /v1/query` | 混合检索 |
 | `GET /v1/docs/{id}`、`DELETE /v1/docs/{id}` | 原文 / 软删除 |
 | `GET /v1/docs?collection=...&limit=20` | 文档列表 |
@@ -76,7 +78,7 @@ kb mcp                    # stdio，只读工具
 kb mcp --allow-write      # 额外开放写工具
 ```
 
-工具：`kb_search`、`kb_list_collections`、`kb_get`、`kb_add`、`kb_ingest`、`kb_create_collection`。
+工具：`kb_search`、`kb_list_collections`、`kb_get`、`kb_history`、`kb_add`、`kb_ingest`、`kb_create_collection`。
 写工具默认关闭，防止 agent 误写。
 
 ## 配置：三个旋钮 + 不可变不变量
@@ -94,6 +96,7 @@ kb coll-create hr --kind org --profile org \
 
 - 可插拔只有三处：**chunking / retrieval.stages[] / lifecycle**，其他按 profile 基础配置
 - 不可变（任何来源不能改）：`immutables.*` = schema 版本、ID 方案、审计格式、删除=tombstone
+- 知识键：`key`（如 `project:foo`）绑定一条长期知识；同 key 再写产生新版本，旧版 `superseded` 不再命中检索但可查历史（schema v2，v1 库自动迁移）
 - 每次摄取写配置快照 + sha256 + parser 版本：可复现、可增量、可审计
 
 `parsing.strategy`：`auto`（默认，有 markitdown 用 markitdown，否则内置）、`markitdown`、`docling`、`builtin`。
@@ -126,7 +129,28 @@ PATH=/d/tools/w64devkit/bin:$PATH cargo test
 `vendor/sqlite-vec/` 是必要的：crates.io 上 0.1.10-alpha.4 的打包漏了 4 个 `#include` 的 C 文件，
 这里补了同 tag 的源码，保证三平台都能 `cargo build`。二进制仍然只有一个。
 
-测试覆盖：vec0 KNN 真调用、中文跨字召回、不可变字段拒绝覆盖、目录改名后仍可用。
+测试覆盖：vec0 KNN 真调用、中文跨字召回、不可变字段拒绝覆盖、知识键 supersede、目录改名后仍可用。
+
+## 部署：推荐无需管理员的方案
+
+放在**用户目录**即可（7878 > 1024，不需要提权）：
+
+```powershell
+# 在部署机上（PowerShell，普通权限）
+New-Item -ItemType Directory -Force "$env:USERPROFILE\kb"
+Copy-Item <共享盘>\knowledge-store\dist\kb.exe "$env:USERPROFILE\kb\kb.exe"
+& "$env:USERPROFILE\kb\kb.exe" --data "$env:USERPROFILE\kb" init
+& "$env:USERPROFILE\kb\kb.exe" --data "$env:USERPROFILE\kb" coll-create projects --kind org --profile org
+
+[Environment]::SetEnvironmentVariable('KB_API_TOKEN','<token>','User')
+
+# 登录自启：启动文件夹放快捷方式（目标为 kb.exe，参数如下）
+#   --data "C:\Users\<你>\kb" serve --addr 0.0.0.0:7878
+```
+
+Tailscale 网络内直接访问 `http://<tailscale-ip>:7878`。
+若 Windows 防火墙弹窗，用户手动点「允许访问」即可；不需要管理员建服务、不需要写 `Program Files`。
+（`Program Files` + SYSTEM 计划任务方案留给以后有管理员权限时再用。）
 
 ## 边界（v1 范围外）
 

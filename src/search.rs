@@ -68,6 +68,7 @@ pub fn query(
         let mut st = db.prepare(
             "SELECT c.id, bm25(chunk_fts) AS s \
              FROM chunk_fts JOIN chunk c ON c.row_id=chunk_fts.rowid \
+             JOIN document d ON d.id=c.doc_id AND d.status='active' \
              WHERE chunk_fts MATCH ?1 AND c.coll_id=?2 AND c.status='active' AND c.level='child' \
              ORDER BY s LIMIT ?3",
         )?;
@@ -85,6 +86,7 @@ pub fn query(
                 let mut st = db.prepare(
                     "SELECT c.id, v.distance \
                      FROM chunk_vec v JOIN chunk c ON c.row_id=v.rowid \
+                     JOIN document d ON d.id=c.doc_id AND d.status='active' \
                      WHERE v.embedding MATCH ?1 AND c.coll_id=?2 AND c.status='active' AND c.level='child' \
                      ORDER BY v.distance LIMIT ?3",
                 )?;

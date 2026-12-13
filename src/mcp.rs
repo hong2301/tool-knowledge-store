@@ -20,6 +20,7 @@ struct AddParams {
     collection: String,
     text: String,
     title: Option<String>,
+    key: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -31,6 +32,13 @@ struct GetParams {
 struct IngestParams {
     collection: String,
     path: String,
+    key: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct HistoryParams {
+    collection: String,
+    key: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -78,12 +86,20 @@ impl KbMcp {
         }
     }
 
+    #[tool(description = "按知识键查看版本链：哪些旧版已过期、当前版本是哪个")]
+    fn kb_history(&self, Parameters(p): Parameters<HistoryParams>) -> String {
+        match self.kernel.history(&p.collection, &p.key) {
+            Ok(v) => ok(v),
+            Err(e) => fail(e),
+        }
+    }
+
     #[tool(description = "写文本到知识库（需要 --allow-write）")]
     fn kb_add(&self, Parameters(p): Parameters<AddParams>) -> String {
         if !self.allow_write {
             return ok(json!({"error": "MCP 写操作未开启：启动加 --allow-write"}));
         }
-        match self.kernel.add_text(&p.collection, &p.text, p.title) {
+        match self.kernel.add_text(&p.collection, &p.text, p.title, p.key) {
             Ok(v) => ok(v),
             Err(e) => fail(e),
         }
@@ -94,7 +110,7 @@ impl KbMcp {
         if !self.allow_write {
             return ok(json!({"error": "MCP 写操作未开启：启动加 --allow-write"}));
         }
-        match self.kernel.ingest_path(&p.collection, std::path::Path::new(&p.path), None) {
+        match self.kernel.ingest_path(&p.collection, std::path::Path::new(&p.path), None, p.key) {
             Ok(v) => ok(v),
             Err(e) => fail(e),
         }

@@ -32,7 +32,7 @@ fn chinese_fts_recall() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("kb-test-fts-{}", kb::db::new_id()));
     let k = Kernel::init(&dir, "base", &[])?;
     k.coll_create("t", "personal", "base", &[])?;
-    k.add_text("t", "住宿每晚上限五百元", None)?;
+    k.add_text("t", "住宿每晚上限五百元", None, None)?;
     let r = k.query("t", "住宿上限")?;
     assert_eq!(r["count"], 1, "中文跨字查询应命中：{r}");
     drop(k);
@@ -53,12 +53,36 @@ fn immutable_fields_cannot_be_overridden() -> Result<()> {
 }
 
 #[test]
+fn knowledge_key_supersedes_old_version() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("kb-test-key-{}", kb::db::new_id()));
+    let k = Kernel::init(&dir, "base", &[])?;
+    k.coll_create("t", "personal", "base", &[])?;
+    let key = "project:foo".to_string();
+    let a = k.add_text("t", "foo 项目在 comet 的 D:/work/foo，目前在研", None, Some(key.clone()))?;
+    let b = k.add_text("t", "foo 项目改到 D:/repo/foo，原因是统一放仓库", None, Some(key.clone()))?;
+    assert_eq!(a["version"], 1);
+    assert_eq!(b["version"], 2);
+    assert_eq!(b["supersedes"], a["document_id"]);
+    let old = k.get(a["document_id"].as_str().unwrap())?;
+    assert_eq!(old["document"]["status"], "superseded");
+    assert_eq!(old["document"]["superseded_by"], b["document_id"]);
+    let r = k.query("t", "项目")?;
+    assert_eq!(r["count"], 1, "过期版本不应命中检索：{r}");
+    assert_eq!(r["results"][0]["doc_id"], b["document_id"]);
+    let h = k.history("t", &key)?;
+    assert_eq!(h["versions"].as_array().unwrap().len(), 2);
+    drop(k);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 fn data_dir_is_portable() -> Result<()> {
     let a = std::env::temp_dir().join(format!("kb-test-move-a-{}", kb::db::new_id()));
     let b = std::env::temp_dir().join(format!("kb-test-move-b-{}", kb::db::new_id()));
     let k = Kernel::init(&a, "base", &[])?;
     k.coll_create("t", "session", "session", &[])?;
-    k.add_text("t", "可移植性测试的正文", None)?;
+    k.add_text("t", "可移植性测试的正文", None, None)?;
     drop(k);
     std::fs::rename(&a, &b)?;
     let k2 = Kernel::open(&b, "base", &[])?;

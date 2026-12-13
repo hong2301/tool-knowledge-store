@@ -59,6 +59,8 @@ struct AddReq {
     collection: String,
     text: String,
     title: Option<String>,
+    /// 知识键：同 key 再写自动 supersede 旧版
+    key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -66,12 +68,19 @@ struct IngestReq {
     collection: String,
     path: String,
     title: Option<String>,
+    key: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct QueryReq {
     collection: String,
     query: String,
+}
+
+#[derive(Deserialize)]
+struct HistoryReq {
+    collection: String,
+    key: String,
 }
 
 #[derive(Deserialize)]
@@ -100,6 +109,7 @@ pub fn router(k: Arc<Kernel>) -> Router {
         .route("/v1/query", post(query))
         .route("/v1/docs/{id}", get(get_doc).delete(delete_doc))
         .route("/v1/docs", get(list_docs))
+        .route("/v1/history", get(history))
         .route("/v1/reindex", post(reindex))
         .route("/v1/stats", get(stats))
         .route("/v1/audit", get(audit_list))
@@ -118,17 +128,22 @@ async fn create_collection(State(k): State<Arc<Kernel>>, h: HeaderMap, Json(req)
 
 async fn add_text(State(k): State<Arc<Kernel>>, h: HeaderMap, Json(req): Json<AddReq>) -> ApiResult {
     auth(&k, &h)?;
-    run(move || k.add_text(&req.collection, &req.text, req.title)).await
+    run(move || k.add_text(&req.collection, &req.text, req.title, req.key)).await
 }
 
 async fn ingest_file(State(k): State<Arc<Kernel>>, h: HeaderMap, Json(req): Json<IngestReq>) -> ApiResult {
     auth(&k, &h)?;
-    run(move || k.ingest_path(&req.collection, std::path::Path::new(&req.path), req.title)).await
+    run(move || k.ingest_path(&req.collection, std::path::Path::new(&req.path), req.title, req.key)).await
 }
 
 async fn query(State(k): State<Arc<Kernel>>, h: HeaderMap, Json(req): Json<QueryReq>) -> ApiResult {
     auth(&k, &h)?;
     run(move || k.query(&req.collection, &req.query)).await
+}
+
+async fn history(State(k): State<Arc<Kernel>>, h: HeaderMap, Query(q): Query<HistoryReq>) -> ApiResult {
+    auth(&k, &h)?;
+    run(move || k.history(&q.collection, &q.key)).await
 }
 
 async fn get_doc(State(k): State<Arc<Kernel>>, h: HeaderMap, Path(id): Path<String>) -> ApiResult {

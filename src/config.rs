@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 use sha2::Digest;
 use std::path::Path;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2; // v2: 知识键 + supersede 版本链
 pub const ID_SCHEME: &str = "ulid-like-ms-hex";
 pub const AUDIT_FORMAT: &str = "jsonl-v1";
 pub const DELETE_SEMANTICS: &str = "tombstone";
@@ -345,6 +345,10 @@ pub fn resolve(root: &Path, profile: &str, overrides: &[String]) -> Result<Confi
             .ok_or_else(|| anyhow!("override 格式应为 k=v: {ov}"))?;
         set_path(&mut root_map, k, parse_override_value(val))?;
     }
+
+    // 不变量只由程序定义：旧库 config.json 里可能存着 v1 的快照，
+    // 这里强制回写当前常量（CLI --override / 环境变量仍会在 set_path 处被拒）。
+    root_map.insert("immutables".into(), serde_json::to_value(Immutables::default())?);
 
     let cfg: Config = serde_json::from_value(Value::Object(root_map))?;
     cfg.validate()?;

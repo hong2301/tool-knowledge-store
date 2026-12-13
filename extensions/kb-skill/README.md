@@ -29,8 +29,21 @@ python extensions/kb-skill/kb_query.py --api-base http://127.0.0.1:7878 \
 输出即 API 原始 JSON，包含 `results[].citation`（标题、来源、页码、offset），agent 据此带出处回答。
 `degraded` 非空表示检索降级（如向量不可用），应如实告知用户。
 
+### 有意写入（只在用户明确要求时）
+
+```bash
+python extensions/kb-skill/kb_query.py add --collection projects --key project:foo \
+  --title "foo" --text "foo 项目在 comet 的 D:/work/foo，目前在研（2026-12-13）。"
+
+# 同一 key 再写会自动 supersede 旧版；查看版本链：
+python extensions/kb-skill/kb_query.py history --collection projects --key project:foo
+```
+
+写什么、不写什么、项目登记卡片模板见 `SKILL.md` 的「使用偏好」章节。
+平时只读；只有用户说「把这个项目登记到知识库」这类明确指令才调用 `add`。
+
 ## 与知识库的关系
 
 - 位置：`knowledge-store/extensions/kb-skill/`，与本体同仓库维护；**不进 sun_space 的 skill 目录、不全局注册**
-- 权限：只读，只用 `/health`、`/v1/collections`、`/v1/query`
+- 权限：平时只读（`/health`、`/v1/collections`、`/v1/query`）；显式登记时才用 `/v1/add`；不用任何删除接口
 - 契约：知识库升级时只要保持这三个 API 不变，skill 不需要改

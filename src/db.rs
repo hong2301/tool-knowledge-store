@@ -53,8 +53,17 @@ pub fn ensure_schema(db: &Connection, cfg: &Config) -> Result<()> {
     let v: i64 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap_or(0);
-    if v != 0 && v != SCHEMA_VERSION as i64 {
-        return Err(anyhow!("schema 版本不匹配：库={v} 程序={SCHEMA_VERSION}，请迁移不要强开"));
+    if v > SCHEMA_VERSION as i64 {
+        return Err(anyhow!("库版本 {v} 高于程序版本 {SCHEMA_VERSION}，拒绝打开"));
+    }
+    if v == 1 {
+        // v1 → v2：知识键 + 版本链（supersede）。旧行 doc_key 为空，行为不变。
+        db.execute_batch(
+            "ALTER TABLE document ADD COLUMN doc_key TEXT;
+             ALTER TABLE document ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+             ALTER TABLE document ADD COLUMN supersedes TEXT;
+             ALTER TABLE document ADD COLUMN superseded_by TEXT;",
+        )?;
     }
     db.execute_batch(
         r#"
@@ -86,11 +95,17 @@ pub fn ensure_schema(db: &Connection, cfg: &Config) -> Result<()> {
             parser TEXT,
             config_hash TEXT NOT NULL,
             meta_json TEXT NOT NULL DEFAULT '{}',
+            doc_key TEXT,
+            version INTEGER NOT NULL DEFAULT 1,
+            supersedes TEXT,
+            superseded_by TEXT,
             status TEXT NOT NULL DEFAULT 'active',
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_doc_coll ON document(coll_id, status);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_doc_key_active
+            ON document(coll_id, doc_key) WHERE doc_key IS NOT NULL AND status='active';
         CREATE TABLE IF NOT EXISTS chunk (
             row_id INTEGER PRIMARY KEY AUTOINCREMENT,
             id TEXT UNIQUE NOT NULL,
@@ -235,26 +250,55 @@ pub struct DocumentInsert {
     pub parser: Option<String>,
     pub config_hash: String,
     pub meta: Value,
+    /// 知识键：同一 collection 内唯一绑定一条 active 记录
+    pub doc_key: Option<String>,
 }
 
-pub fn insert_document(db: &Connection, d: &DocumentInsert) -> Result<String> {
+pub struct DocCreated {
+    pub id: String,
+    pub version: i64,
+    pub supersedes: Option<String>,
+}
+
+pub fn insert_document(db: &Connection, d: &DocumentInsert) -> Result<DocCreated> {
     let id = new_id();
     let now = now_ms();
-    db.execute(
+    let tx = db.unchecked_transaction()?;
+    let (version, old_id) = match d.doc_key.as_deref() {
+        Some(key) => {
+            let old: Option<(String, i64)> = tx.query_row(
+                "SELECT id,version FROM document WHERE coll_id=?1 AND doc_key=?2 AND status='active' LIMIT 1",
+                params![d.coll_id, key],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            ).optional()?;
+            match old {
+                Some((oid, v)) => (v + 1, Some(oid)),
+                None => (1, None),
+            }
+        }
+        None => (1, None),
+    };
+    // 先让旧版退位，避免唯一索引冲突（同一事务内）
+    if let Some(oid) = &old_id {
+        retire_document(&tx, oid, "superseded", Some(&id))?;
+    }
+    tx.execute(
         r#"INSERT INTO document
-           (id,coll_id,source_type,title,blob_id,path,mime,sha256,mtime,size,parser,config_hash,meta_json,status,created_at,updated_at)
-           VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'active',?14,?14)"#,
+           (id,coll_id,source_type,title,blob_id,path,mime,sha256,mtime,size,parser,config_hash,meta_json,doc_key,version,supersedes,status,created_at,updated_at)
+           VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,'active',?17,?17)"#,
         params![
             id, d.coll_id, d.source_type, d.title, d.blob_id, d.path, d.mime, d.sha256,
-            d.mtime, d.size, d.parser, d.config_hash, d.meta.to_string(), now
+            d.mtime, d.size, d.parser, d.config_hash, d.meta.to_string(), d.doc_key,
+            version, old_id, now
         ],
     )?;
-    Ok(id)
+    tx.commit()?;
+    Ok(DocCreated { id, version, supersedes: old_id })
 }
 
 pub fn get_document(db: &Connection, id: &str) -> Result<Option<Value>> {
     db.query_row(
-        "SELECT id,coll_id,source_type,title,blob_id,path,mime,sha256,mtime,size,parser,config_hash,meta_json,status,created_at,updated_at FROM document WHERE id=?1",
+        "SELECT id,coll_id,source_type,title,blob_id,path,mime,sha256,mtime,size,parser,config_hash,meta_json,doc_key,version,supersedes,superseded_by,status,created_at,updated_at FROM document WHERE id=?1",
         params![id],
         |r| Ok(json!({
             "id": r.get::<_,String>(0)?, "coll_id": r.get::<_,String>(1)?,
@@ -264,8 +308,10 @@ pub fn get_document(db: &Connection, id: &str) -> Result<Option<Value>> {
             "mtime": r.get::<_,Option<i64>>(8)?, "size": r.get::<_,Option<i64>>(9)?,
             "parser": r.get::<_,Option<String>>(10)?, "config_hash": r.get::<_,String>(11)?,
             "meta": serde_json::from_str::<Value>(&r.get::<_,String>(12)?).unwrap_or(json!({})),
-            "status": r.get::<_,String>(13)?,
-            "created_at": r.get::<_,i64>(14)?, "updated_at": r.get::<_,i64>(15)?,
+            "doc_key": r.get::<_,Option<String>>(13)?, "version": r.get::<_,i64>(14)?,
+            "supersedes": r.get::<_,Option<String>>(15)?, "superseded_by": r.get::<_,Option<String>>(16)?,
+            "status": r.get::<_,String>(17)?,
+            "created_at": r.get::<_,i64>(18)?, "updated_at": r.get::<_,i64>(19)?,
         })),
     )
     .optional()
@@ -274,18 +320,21 @@ pub fn get_document(db: &Connection, id: &str) -> Result<Option<Value>> {
 
 pub fn list_documents(db: &Connection, coll: &str, limit: i64) -> Result<Vec<Value>> {
     let mut st = db.prepare(
-        "SELECT id,source_type,title,path,sha256,status,created_at FROM document WHERE coll_id=?1 ORDER BY created_at DESC LIMIT ?2",
+        "SELECT id,source_type,title,path,sha256,status,doc_key,version,superseded_by,created_at FROM document WHERE coll_id=?1 ORDER BY created_at DESC LIMIT ?2",
     )?;
     let rows = st.query_map(params![coll, limit], |r| Ok(json!({
         "id": r.get::<_,String>(0)?, "source_type": r.get::<_,String>(1)?,
         "title": r.get::<_,Option<String>>(2)?, "path": r.get::<_,Option<String>>(3)?,
         "sha256": r.get::<_,Option<String>>(4)?, "status": r.get::<_,String>(5)?,
-        "created_at": r.get::<_,i64>(6)?,
+        "doc_key": r.get::<_,Option<String>>(6)?, "version": r.get::<_,i64>(7)?,
+        "superseded_by": r.get::<_,Option<String>>(8)?,
+        "created_at": r.get::<_,i64>(9)?,
     })))?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
 }
 
-pub fn soft_delete_document(db: &Connection, id: &str) -> Result<()> {
+/// 让文档退位：从检索索引摘除，但保留原文与版本链。
+pub fn retire_document(db: &Connection, id: &str, new_status: &str, superseded_by: Option<&str>) -> Result<()> {
     let txts: Vec<(i64, String)> = {
         let mut st = db.prepare("SELECT row_id,fts_text FROM chunk WHERE doc_id=?1 AND status='active'")?;
         let rows = st.query_map(params![id], |r| Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?)))?;
@@ -298,12 +347,38 @@ pub fn soft_delete_document(db: &Connection, id: &str) -> Result<()> {
         )?;
         db.execute("DELETE FROM chunk_vec WHERE rowid=?1", params![rid])?;
     }
-    db.execute("UPDATE chunk SET status='deleted' WHERE doc_id=?1", params![id])?;
-    db.execute(
-        "UPDATE document SET status='deleted',updated_at=?1 WHERE id=?2",
-        params![now_ms(), id],
-    )?;
+    db.execute("UPDATE chunk SET status=?1 WHERE doc_id=?2 AND status='active'", params![new_status, id])?;
+    match superseded_by {
+        Some(newer) => db.execute(
+            "UPDATE document SET status=?1,superseded_by=?2,updated_at=?3 WHERE id=?4",
+            params![new_status, newer, now_ms(), id],
+        )?,
+        None => db.execute(
+            "UPDATE document SET status=?1,updated_at=?2 WHERE id=?3",
+            params![new_status, now_ms(), id],
+        )?,
+    };
     Ok(())
+}
+
+pub fn soft_delete_document(db: &Connection, id: &str) -> Result<()> {
+    retire_document(db, id, "deleted", None)
+}
+
+/// 按知识键查看版本链（新→旧）
+pub fn history(db: &Connection, coll_id: &str, key: &str) -> Result<Vec<Value>> {
+    let mut st = db.prepare(
+        "SELECT id,title,doc_key,version,supersedes,superseded_by,status,created_at \
+         FROM document WHERE coll_id=?1 AND doc_key=?2 ORDER BY version DESC",
+    )?;
+    let rows = st.query_map(params![coll_id, key], |r| Ok(json!({
+        "id": r.get::<_,String>(0)?, "title": r.get::<_,Option<String>>(1)?,
+        "doc_key": r.get::<_,String>(2)?, "version": r.get::<_,i64>(3)?,
+        "supersedes": r.get::<_,Option<String>>(4)?,
+        "superseded_by": r.get::<_,Option<String>>(5)?,
+        "status": r.get::<_,String>(6)?, "created_at": r.get::<_,i64>(7)?,
+    })))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
 }
 
 pub struct ChunkInsert<'a> {

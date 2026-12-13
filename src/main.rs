@@ -49,6 +49,9 @@ enum Cmd {
         coll: String,
         #[arg(long)]
         title: Option<String>,
+        /// 知识键：同 key 再写自动 supersede 旧版
+        #[arg(long)]
+        key: Option<String>,
     },
     /// 摄取一个文件（PDF/Word/Excel/Markdown/文本…）
     Ingest {
@@ -57,6 +60,8 @@ enum Cmd {
         coll: String,
         #[arg(long)]
         title: Option<String>,
+        #[arg(long)]
+        key: Option<String>,
     },
     /// 混合检索
     Query {
@@ -72,6 +77,12 @@ enum Cmd {
         coll: String,
         #[arg(long, default_value = "20")]
         limit: i64,
+    },
+    /// 按知识键查看版本链
+    History {
+        key: String,
+        #[arg(long)]
+        coll: String,
     },
     /// 软删除（tombstone）
     Delete { id: String },
@@ -125,11 +136,12 @@ fn main() -> Result<()> {
             let v = match &cli.cmd {
                 Cmd::CollCreate { name, kind } => k.coll_create(name, kind, profile, &cli.overrides)?,
                 Cmd::CollList => k.coll_list()?,
-                Cmd::Add { text, coll, title } => k.add_text(coll, text, title.clone())?,
-                Cmd::Ingest { path, coll, title } => k.ingest_path(coll, path, title.clone())?,
+                Cmd::Add { text, coll, title, key } => k.add_text(coll, text, title.clone(), key.clone())?,
+                Cmd::Ingest { path, coll, title, key } => k.ingest_path(coll, path, title.clone(), key.clone())?,
                 Cmd::Query { q, coll } => k.query(coll, q)?,
                 Cmd::Get { id } => k.get(id)?,
                 Cmd::List { coll, limit } => k.list(coll, *limit)?,
+                Cmd::History { key, coll } => k.history(coll, key)?,
                 Cmd::Delete { id } => k.delete(id)?,
                 Cmd::Reindex { coll } => k.reindex(coll.as_deref())?,
                 Cmd::Stats => k.stats()?,

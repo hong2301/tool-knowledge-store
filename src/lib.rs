@@ -126,6 +126,7 @@ impl Kernel {
         sha256: Option<String>,
         mtime: Option<i64>,
         size: Option<i64>,
+        key: Option<String>,
     ) -> Result<Value> {
         let cfg_hash = c.cfg.hash()?;
         let doc = db::DocumentInsert {
@@ -141,6 +142,7 @@ impl Kernel {
             parser: Some(parsed.parser.clone()),
             config_hash: cfg_hash.clone(),
             meta: parsed.meta,
+            doc_key: key.clone(),
         };
         let pieces = chunk::chunk(&parsed.text, &c.cfg.chunking);
         // 幂等：同样内容 + 同样配置 + 同样解析器 → 不再重复入库
@@ -154,7 +156,8 @@ impl Kernel {
                 return Ok(json!({"skipped": true, "reason": "duplicate", "document_id": id}));
             }
         }
-        let doc_id = db::insert_document(&*self.db()?, &doc)?;
+        let created = db::insert_document(&*self.db()?, &doc)?;
+        let doc_id = created.id.clone();
 
         let parent_count = pieces.iter().filter(|p| p.level == "parent").count();
         let total_pieces = pieces.len();
@@ -176,7 +179,7 @@ impl Kernel {
             } else { None };
             db::insert_chunk(&db, &db::ChunkInsert {
                 id: &id,
-                doc_id: &doc_id,
+                doc_id: &created.id,
                 coll_id: &c.id,
                 parent_id: parent_id.as_deref(),
                 ord: i as i64,
@@ -190,26 +193,32 @@ impl Kernel {
             })?;
         }
         drop(db);
-        audit::append(&self.root, "document.add", &doc_id, json!({
-            "collection": c.name, "source_type": source_type, "parser": parsed.parser,
-            "embedded_chunks": embedded, "config_hash": cfg_hash,
-        }))?;
+        audit::append(&self.root,
+            if created.supersedes.is_some() { "document.supersede" } else { "document.add" },
+            &doc_id, json!({
+                "collection": c.name, "source_type": source_type, "parser": parsed.parser,
+                "embedded_chunks": embedded, "config_hash": cfg_hash,
+                "doc_key": key, "version": created.version, "supersedes": created.supersedes,
+            }))?;
         Ok(json!({
             "document_id": doc_id,
             "collection": c.name,
+            "doc_key": doc.doc_key,
+            "version": created.version,
+            "supersedes": created.supersedes,
             "chunks": total_pieces,
             "embedded_chunks": embedded,
             "parser": parsed.parser,
         }))
     }
 
-    pub fn add_text(&self, coll_name: &str, text: &str, title: Option<String>) -> Result<Value> {
+    pub fn add_text(&self, coll_name: &str, text: &str, title: Option<String>, key: Option<String>) -> Result<Value> {
         let c = self.coll(coll_name)?;
         self.enforce_lifecycle(&c)?;
-        self.store(&c, parse::parse_text(text), "text", title, None, None, None, None, None, None)
+        self.store(&c, parse::parse_text(text), "text", title, None, None, None, None, None, None, key)
     }
 
-    pub fn ingest_path(&self, coll_name: &str, path: &Path, title: Option<String>) -> Result<Value> {
+    pub fn ingest_path(&self, coll_name: &str, path: &Path, title: Option<String>, key: Option<String>) -> Result<Value> {
         let c = self.coll(coll_name)?;
         self.enforce_lifecycle(&c)?;
         let bytes = std::fs::read(path)?;
@@ -229,7 +238,7 @@ impl Kernel {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as i64);
         self.store(&c, parsed, "file", title, Some(blob_id),
-            Some(path.to_string_lossy().into_owned()), Some(mime), Some(sha), mtime, Some(bytes.len() as i64))
+            Some(path.to_string_lossy().into_owned()), Some(mime), Some(sha), mtime, Some(bytes.len() as i64), key)
     }
 
     pub fn query(&self, coll_name: &str, q: &str) -> Result<Value> {
@@ -259,6 +268,15 @@ impl Kernel {
     pub fn list(&self, coll_name: &str, limit: i64) -> Result<Value> {
         let c = self.coll(coll_name)?;
         Ok(json!({"documents": db::list_documents(&*self.db()?, &c.id, limit)?}))
+    }
+
+    /// 按知识键查看版本链：旧版标 superseded，新版 active
+    pub fn history(&self, coll_name: &str, key: &str) -> Result<Value> {
+        let c = self.coll(coll_name)?;
+        Ok(json!({
+            "collection": coll_name, "key": key,
+            "versions": db::history(&*self.db()?, &c.id, key)?,
+        }))
     }
 
     pub fn delete(&self, id: &str) -> Result<Value> {
